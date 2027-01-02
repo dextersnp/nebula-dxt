@@ -1,42 +1,73 @@
+
 name: IPA
 on: workflow_dispatch
+
 permissions:
   contents: read
+
 env:
   LLVM_VERSION: '22.1.6'
+
 jobs:
   ipa:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 300
+
     steps:
       - uses: actions/checkout@v7
+
       - name: Ferramentas e dependencias
         run: |
           TOOLS="$HOME/nebula-tools"
           brew install ninja
+
           llvm="$TOOLS/toolchain/llvm"
           mkdir -p "$llvm" "$RUNNER_TEMP/src"
+
           base="https://github.com/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION"
-          curl -fsSL --retry 3 "$base/LLVM-$LLVM_VERSION-macOS-ARM64.tar.xz" | tar -xJ -C "$llvm" --strip-components=1
-          curl -fsSL --retry 3 "$base/llvm-project-$LLVM_VERSION.src.tar.xz" | tar -xJ -C "$RUNNER_TEMP/src" --strip-components=1
-          rustup target add aarch64-apple-darwin aarch64-apple-ios
-          for p in macos ios; do
-            sh platform/apple/build_libcxx.sh "$RUNNER_TEMP/src" "$llvm" "$TOOLS/toolchain/libcxx" "$p" arm64
-          done
+
+          curl -fsSL --retry 3 "$base/LLVM-$LLVM_VERSION-macOS-X64.tar.xz" |
+            tar -xJ -C "$llvm" --strip-components=1
+
+          curl -fsSL --retry 3 "$base/llvm-project-$LLVM_VERSION.src.tar.xz" |
+            tar -xJ -C "$RUNNER_TEMP/src" --strip-components=1
+
+          rustup target add x86_64-apple-darwin aarch64-apple-ios
+
+          sh platform/apple/build_libcxx.sh \
+            "$RUNNER_TEMP/src" "$llvm" "$TOOLS/toolchain/libcxx" macos x86_64
+
+          sh platform/apple/build_libcxx.sh \
+            "$RUNNER_TEMP/src" "$llvm" "$TOOLS/toolchain/libcxx" ios arm64
+
           sh tools/fetch_build_deps.sh "$TOOLS/deps" apple
+
       - name: Build macOS (ferramentas de shader)
         run: |
-          LLVM_ROOT="$HOME/nebula-tools/toolchain/llvm" sh platform/apple/build_macos.sh \
-            -t "$HOME/nebula-tools" -w "$HOME/nebula-work" -a arm64
-      - name: Build iOS e gerar .ipa
+          LLVM_ROOT="$HOME/nebula-tools/toolchain/llvm" \
+          sh platform/apple/build_macos.sh \
+            -t "$HOME/nebula-tools" \
+            -w "$HOME/nebula-work" \
+            -a x86_64
+
+      - name: Build iOS e gerar IPA
         run: |
-          LLVM_ROOT="$HOME/nebula-tools/toolchain/llvm" sh platform/ios/build_ios.sh \
-            -t "$HOME/nebula-tools" -w "$HOME/nebula-work/ios-device" \
-            -H "$HOME/nebula-work/macos-arm64/host/host-tools" -p iphoneos
+          LLVM_ROOT="$HOME/nebula-tools/toolchain/llvm" \
+          sh platform/ios/build_ios.sh \
+            -t "$HOME/nebula-tools" \
+            -w "$HOME/nebula-work/ios-device" \
+            -H "$HOME/nebula-work/macos-x86_64/host/host-tools" \
+            -p iphoneos
+
           cd "$HOME/nebula-work/ios-device"
-          mkdir -p ipa/Payload && cp -R Nebula.app ipa/Payload/
+
+          mkdir -p ipa/Payload
+          cp -R Nebula.app ipa/Payload/
+
           (cd ipa && zip -qry ../Nebula.ipa Payload)
-      - uses: actions/upload-artifact@v4
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
         with:
           name: Nebula-ipa
           path: ~/nebula-work/ios-device/Nebula.ipa
